@@ -20,8 +20,10 @@ article span{white-space:nowrap}article:first-child{color:white}
 article.pa{color:#8fddff}article.sa{color:#8ffad3}
 article sup{display:block;font-size:13px;color:#aac3cb}
 #save{display:block;width:100%;margin-bottom:14px;font-size:16px}
+.held #state{background:#ffd687;color:#251901;font-size:16px;padding:6px;font-weight:bold;border-radius:5px}
+.held #jct{display:none}.held article,.held #sa{color:#b8c5cd}
 </style>
-<header><b>Nul / HIGHWAY</b><em>v0.05 実験用・案内不可</em></header>
+<header><b>Nul / HIGHWAY</b><em>v0.06 実験用・案内不可</em></header>
 <select id="leg" aria-label="走行区間" style="width:100%;font:bold 16px system-ui;color:white;background:#173547;border:none;border-radius:12px;margin-top:14px;padding:12px"></select>
 <main><header> <b id="route">E8 → E17</b> <b id="segment"></b></header>
 <header><p id="goal"></p><strong id="left">— km</strong></header><div id="state">GPS 停止中</div></main>
@@ -116,6 +118,7 @@ function locate(lat,lon){
 }
 const fmt=d=>d<.05?'付近':d.toFixed(1)+' km'
 function draw(k,msg){
+ document.body.classList.remove('held')
  if(k==null)resetTrack()
  $('#route').textContent=k==null?'区間全長':start+dir*k>stops[32][1]?'E50 北関東道':start+dir*k<stops[9][1]?'E8 北陸道':'E17 関越道'
  $('#state').textContent=msg
@@ -144,19 +147,27 @@ function finish(demo=false){
  $('#goal').textContent=points.at(-1)[0]+' 付近'
 }
 function stats(){$('#stats').textContent='区間内測位 '+count+' 回　更新切れ '+gaps+' 回'}
-function stale(){gaps++;stats();draw(null,'GPS 更新切れ・再測位待ち')}
+function stale(){
+ resetTrack()
+ if($('#left').textContent==='— km')return draw(null,'GPS受信待ち')
+ if(!document.body.classList.contains('held')){gaps++;stats()}
+ document.body.classList.add('held')
+ $('#state').textContent='GPS受信待ち・最終測位時の距離'
+}
 $('#gps').onclick=()=>{
  if(watch!=null)return stop()
  stop()
  if(!navigator.geolocation||!isSecureContext)return draw(null,'HTTPSのSafariで開いてください')
- const id=session
+ const id=session;let newest=0
  draw(null,'測位中');$('#gps').textContent='GPSを停止'
  navigator.wakeLock?.request('screen').then(l=>{if(session===id)lock=l;else l.release()}).catch(()=>{})
  choose.disabled=true;watch=navigator.geolocation.watchPosition(p=>{
  if(id!==session)return
+ if(p.timestamp<=newest)return
+ newest=p.timestamp
  clearTimeout(timeout)
  const age=Math.max(0,Date.now()-p.timestamp)
- if(age>=15000||p.coords.accuracy>50)return draw(null,'測位精度不足')
+ if(age>=15000||p.coords.accuracy>50)return stale()
  const k=locate(p.coords.latitude,p.coords.longitude)
  if(k==null)return draw(null,'対象区間外・測位継続中')
  const [x,y]=road.at(-1)
@@ -172,12 +183,12 @@ $('#gps').onclick=()=>{
  if(id!==session)return
  clearTimeout(timeout)
  if(e.code===1){stop();draw(null,'Safariの位置情報を許可してください')}
- else draw(null,'GPS 再測位待ち')
+ else stale()
  },{enableHighAccuracy:true,maximumAge:0,timeout:20000})
 }
 slider.oninput=()=>slider.value===slider.max?finish(true):draw(slider.value/100,'デモ・GPS停止中')
 $('#demo').onclick=()=>{const active=!slider.hidden;stop();if(!active){slider.hidden=false;slider.value=0;slider.oninput();$('#demo').textContent='デモ終了'}}
 addEventListener('pagehide',stop)
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&watch!=null)draw(null,'再測位待ち')})
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&watch!=null)stale()})
 choose.onchange=selectLeg;selectLeg()
 </script></html>
