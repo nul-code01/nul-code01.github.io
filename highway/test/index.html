@@ -12,14 +12,14 @@ nav{margin:16px 0}button{flex:1;background:#28404c;color:white;border:0;border-r
 button:first-child{background:#8ffad3;color:#08251e}
 input{width:100%;margin:20px 0}a{color:#8ffad3}#state{color:#ffcd80}
 </style>
-<header><b>Nul / HIGHWAY</b><em>v0.03 実験用・案内不可</em></header>
+<header><b>Nul / HIGHWAY</b><em>v0.04 実験用・案内不可</em></header>
 <select id="leg" aria-label="走行区間" style="width:100%;font:bold 16px system-ui;color:white;background:#173547;border:none;border-radius:12px;margin-top:14px;padding:12px"></select>
 <main><header> <b id="route">E8 → E17</b> <b id="segment"></b></header>
 <p id="goal"></p><strong id="left">— km</strong><div id="state">GPS 停止中</div></main>
 <div id="list"></div>
 <nav><button id="gps">GPSを開始</button><button id="demo">停車中デモ</button></nav>
 <input hidden type="range" min="0" max="15666" value="0" aria-label="デモ走行距離">
-<small>乗り直すときは停車中にGPSを停止し、区間を選び直して再開。記録は累積。、画面を開いたまま使用。一般道・逆方向も誤検出します。運転中の操作・注視は避け、実際の案内は既存ナビと道路標識に従ってください。</small>
+<small>目的IC付近で測位を自動停止。止まらない場合は停車後に手動停止。次の区間は停車中に選択して再開。記録は累積。画面を開いたまま使用。一般道・逆方向も誤検出します。運転中の操作・注視は避け、実際の案内は既存ナビと道路標識に従ってください。</small>
 <p id="stats"></p>
 <em id="warn"></em><details><summary>区間の測定結果・CSV</summary>日時／区間／道路km／GPS積算km／差（m）。最新40件を表示。測位が10秒超途切れた区間は除外。差にはGPSの揺れやカーブの影響も含みます。<pre style="white-space:pre-wrap" id="result"></pre><nav><button id="save">CSV保存</button><button id="clear">記録削除</button></nav></details>
 <small>GPS開始で区間名・日時・距離を端末に保存。座標保存・外部送信なし。</small>
@@ -43,6 +43,7 @@ function selectLeg(){
  slider.max=Math.ceil(lengthKm*100)
  $('#goal').textContent=stops[b][0]+'までの概算'
  $('#segment').textContent=lengthKm.toFixed(1)+' km'
+ if(points)$('#goal').textContent=points.at(-1)[0]+'までの概算'
  draw(null,'GPS 停止中')
 }
 const $=s=>document.querySelector(s),slider=$('input')
@@ -59,14 +60,15 @@ $('#save').onclick=()=>{
  a.href=URL.createObjectURL(new Blob(['\ufeff日時,区間,道路km,GPS積算km,差m\n'+rows.map(a=>a.join(',')).join('\n')],{type:'text/csv'}))
  a.download='Nul-Highway.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
 }
-function resetTrack(){last=base=null;total=0}
+let near=null
+function resetTrack(){near=null;last=base=null;total=0}
 function record(p,k){
  const {latitude:y,longitude:x}=p.coords,t=p.timestamp
  if(last){
  const dt=(t-last.t)/1000,d=Math.hypot((x-last.x)*89,(y-last.y)*111)
  if(dt<=0)return
  if(dt>10||d>0.05*dt+.04||k<last.k-.15)resetTrack()
- else if(d<.01&&dt<6)return
+ else if(k<lengthKm&&d<.01&&dt<6)return
  else{
  total+=d
  for(const [name,m] of points)if(last.k<m&&m<=k){
@@ -109,7 +111,14 @@ function stop(){
  if(watch!=null)navigator.geolocation.clearWatch(watch)
  choose.disabled=false;watch=null;lock?.release();lock=null;slider.hidden=true
  $('#gps').textContent='GPSを開始';$('#demo').textContent='停車中デモ'
+ if(points)$('#goal').textContent=points.at(-1)[0]+'までの概算'
  draw(null,'GPS 停止中')
+}
+function finish(demo=false){
+ stop()
+ draw(lengthKm,(demo?'デモ終了':'案内終了')+' ・ GPS 停止中')
+ $('#left').textContent='0.0 km'
+ $('#goal').textContent=points.at(-1)[0]+' 付近'
 }
 function stats(){$('#stats').textContent='区間内測位 '+count+' 回　更新切れ '+gaps+' 回'}
 function stale(){gaps++;stats();draw(null,'GPS 更新切れ・再測位待ち')}
@@ -127,7 +136,14 @@ $('#gps').onclick=()=>{
  if(age>=15000||p.coords.accuracy>50)return draw(null,'測位精度不足')
  const k=locate(p.coords.latitude,p.coords.longitude)
  if(k==null)return draw(null,'対象区間外・測位継続中')
- record(p,k);count++;stats();draw(k,'GPS ±'+Math.round(p.coords.accuracy)+' m ・距離は参考値')
+ const [x,y]=road.at(-1)
+ const dist=Math.hypot((x-p.coords.longitude)*89,(y-p.coords.latitude)*111)
+ const close=dist<.12 && lengthKm-k<.12
+ const arrived=close && near!==null && p.timestamp>near && p.timestamp-near<=10000 && lengthKm-k<=.05
+ record(p,arrived?lengthKm:k);count++;stats()
+ if(arrived)return finish()
+ near=close?p.timestamp:null
+ draw(k,'GPS ±'+Math.round(p.coords.accuracy)+' m ・距離は参考値')
  timeout=setTimeout(stale,15000-age)
  },e=>{
  if(id!==session)return
@@ -136,7 +152,7 @@ $('#gps').onclick=()=>{
  else draw(null,'GPS 再測位待ち')
  },{enableHighAccuracy:true,maximumAge:0,timeout:20000})
 }
-slider.oninput=()=>draw(slider.value/100,'デモ・GPS停止中')
+slider.oninput=()=>slider.value===slider.max?finish(true):draw(slider.value/100,'デモ・GPS停止中')
 $('#demo').onclick=()=>{const active=!slider.hidden;stop();if(!active){slider.hidden=false;slider.value=0;slider.oninput();$('#demo').textContent='デモ終了'}}
 addEventListener('pagehide',stop)
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&watch!=null)draw(null,'再測位待ち')})
